@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>স্ক্যাল্প ডেস্ক</title>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#000;--panel:#10161d;--line:#222c37;--text:#e8eef4;--dim:#8796a5;--gold:#e3b341;--up:#20c997;--dn:#ff5d6c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,'Noto Sans Bengali',sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header,nav,.row{display:flex;gap:6px;padding:6px 8px;align-items:center;flex-wrap:wrap}
+button,select,input,textarea{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:inherit}
+button.main{background:var(--gold);color:#000;border:0;font-weight:700;flex:1}
+nav button{flex:1 0 30%;padding:8px 2px}a{color:var(--gold)}.n{width:88px}
+nav .on{border-color:var(--gold);color:var(--gold)}
+#chart{height:56vh}
+section{display:none;padding:4px 10px 20px}
+section.on{display:block}
+.up{color:var(--up)}.dn{color:var(--dn)}.dim{color:var(--dim)}
+h3{margin:8px 0;font-size:18px}
+table{width:100%;border-collapse:collapse}
+td{padding:5px 2px;border-bottom:1px solid var(--line)}
+td:last-child{text-align:right}
+canvas{width:100%;height:120px}
+textarea,.full{width:100%;margin:4px 0}
+</style>
+</head>
+<body>
+<header>
+<select id="sym"><option value="BTCUSDT">BTC</option><option value="ETHUSDT">ETH</option><option value="XAUUSDT">Gold XAU</option><option value="XAUTUSDT">Gold XAUT</option></select>
+<select id="tf"><option>1m</option><option>3m</option><option selected>5m</option></select>
+<b id="price"></b><span id="status" class="dim"></span>
+</header>
+<div id="chart"></div>
+<div class="row"><button class="main" id="go">Analyze Chart</button><label><input type="checkbox" id="auto"> Auto</label></div>
+<nav><button data-t="sig" class="on">সিগনাল</button><button data-t="perf">ফলাফল</button><button data-t="bt">Backtest</button><button data-t="mkt">মার্কেট</button><button data-t="co">Co-Pilot</button><button data-t="set">Settings</button></nav>
+<section id="sig" class="on"><p class="dim">Analyze Chart চাপুন। শর্ত না মিললে WAIT দেখাবে।</p></section>
+<section id="perf"></section>
+<section id="bt">
+<div class="row"><select id="strat"><option value="ema">EMA cross</option><option value="rsi">RSI reversal</option><option value="bb">Bollinger breakout</option></select><button class="main" id="run">Backtest চালান</button></div>
+<div class="row">EMA <input class="n" id="pf" type="number" value="9"><input class="n" id="ps" type="number" value="21">RSI <input class="n" id="pr" type="number" value="30">SL×ATR <input class="n" id="pm" type="number" value="1.2" step="0.1">R:R <input class="n" id="pq" type="number" value="2" step="0.5"></div><div id="btOut" class="dim">শেষ 1500টি candle-এ পরীক্ষা হবে, fee ধরে। চার্টে signal দেখাবে।</div><canvas id="eq" width="600" height="120"></canvas>
+</section>
+<section id="set">
+<input class="full" id="token" type="password" placeholder="Telegram Bot Token">
+<input class="full" id="chat" placeholder="Telegram Chat ID">
+<div class="row"><button id="save">সেভ ও টেস্ট</button></div>
+<div class="row"><input id="alertP" type="number" placeholder="Price alert"><button id="addAlert">Alert দিন</button><span id="alerts" class="dim"></span></div>
+<div class="row">Candle <input type="color" id="cu" value="#20c997"><input type="color" id="cd" value="#ff5d6c">
+<label><input type="checkbox" id="news"> বড় খবর আছে, ট্রেড বন্ধ</label></div>
+<textarea id="backup" rows="3" placeholder="Backup JSON"></textarea>
+<div class="row"><button id="exp">Export</button><button id="imp">Import</button><button id="reset">Reset</button></div>
+<p class="dim">অ্যাপ খোলা থাকলেই কেবল alert যাবে।</p>
+</section>
+<section id="mkt">
+<div class="row"><button id="brief" class="main">24h Market Brief</button></div><div id="briefOut"></div>
+<div class="row"><select id="cat"><option value="(bitcoin OR ethereum)">Crypto</option><option value="&quot;federal reserve&quot;">Macro</option><option value="(war OR sanctions)">Geopolitics</option><option value="&quot;crypto regulation&quot;">Regulation</option><option value="&quot;gold price&quot;">Gold</option></select><button id="getNews">খবর আনুন</button></div><div id="newsOut"></div>
+<h3>Economic calendar</h3><div class="row"><input id="evName" placeholder="CPI / FOMC"><input id="evTime" type="datetime-local"><button id="addEv">যোগ করুন</button></div><div id="evOut"></div>
+<h3>What-if scenario</h3><select class="full" id="scen"></select><div id="scOut"></div>
+</section>
+<section id="co"><div class="row"><button id="ask" class="main">Long না Short? (চার্টের asset)</button></div><p class="dim">ফলাফল সিগনাল ট্যাবে আসবে: structure, momentum, liquidation level ও চূড়ান্ত রায়।</p></section>
+<script>
+const $=id=>document.getElementById(id), API='https://fapi.binance.com';
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){$('status').textContent='সেভ হয়নি'}};
+let trades=load('trades',[]), cfg=load('cfg',{}), alerts=load('alerts',[]);
+let K=[], gen=0, lines=[], lastBar=0, busy=false, checking=false;
+
+const chart=LightweightCharts.createChart($('chart'),{autoSize:true,layout:{background:{color:'#000'},textColor:'#8796a5'},grid:{vertLines:{visible:false},horzLines:{color:'#10161d'}},timeScale:{timeVisible:true}});
+const zone=c=>chart.addBaselineSeries({topFillColor1:c,topFillColor2:c,bottomFillColor1:c,bottomFillColor2:c,topLineColor:'transparent',bottomLineColor:'transparent',priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+const zTP=zone('rgba(32,201,151,.16)'), zSL=zone('rgba(255,93,108,.18)');
+const candles=chart.addCandlestickSeries();
+function colors(){const u=cfg.up||'#20c997',d=cfg.dn||'#ff5d6c';candles.applyOptions({upColor:u,downColor:d,wickUpColor:u,wickDownColor:d,borderVisible:false})}
+
+async function get(path){const r=await fetch(API+path,{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
+const bar=a=>({t:a[0],time:a[0]/1000-new Date(a[0]).getTimezoneOffset()*60,open:+a[1],high:+a[2],low:+a[3],close:+a[4]});
+const klines=async(s,i,n)=>(await get(`/fapi/v1/klines?symbol=${s}&interval=${i}&limit=${n}`)).map(bar);
+const fmt=n=>n.toFixed(2), clamp=x=>Math.max(-1,Math.min(1,x||0));
+
+function ema(v,n){let k=2/(n+1),e=v[0];return v.map(x=>e+=k*(x-e))}
+function rsi(v,n=14){let g=0,l=0;return v.map((x,i)=>{if(!i)return 50;const d=x-v[i-1];g+=(Math.max(d,0)-g)/Math.min(i,n);l+=(Math.max(-d,0)-l)/Math.min(i,n);return g+l?100*g/(g+l):50})}
+function atr(k,n=14){const s=k.slice(-n-1);return s.slice(1).reduce((a,c,i)=>a+Math.max(c.high-c.low,Math.abs(c.high-s[i].close),Math.abs(c.low-s[i].close)),0)/n}
+function pivots(k,key,sign){const out=[];for(let i=3;i<k.length-3;i++)if(k.slice(i-3,i+4).every(c=>sign*c[key]<=sign*k[i][key]))out.push(k[i][key]);return out}
+
+function weights(){
+  const base={tech:.4,flow:.3,macro:.15,news:.15}, w={...base}, closed=trades.filter(t=>t.R!=null);
+  if(closed.length>=30)for(const t of closed)for(const n in w)
+    w[n]=Math.max(base[n]*.5,Math.min(base[n]*1.5,w[n]*Math.exp(.03*(t.s[n]||0)*t.dir*Math.max(-1,Math.min(2,t.R)))));
+  return w;
+}
+
+async function flow(s){
+  const q=`?symbol=${s}&period=5m&limit=6`;
+  const jobs=[
+    ['Taker buy/sell',.3,async()=>{const d=await get('/futures/data/takerlongshortRatio'+q);return clamp((d.at(-1).buySellRatio-1)/.3)}],
+    ['OI ও দাম',.2,async()=>{const d=await get('/futures/data/openInterestHist'+q);const a=d[0],b=d.at(-1),oi=b.sumOpenInterest/a.sumOpenInterest-1,p=b.sumOpenInterestValue/b.sumOpenInterest-a.sumOpenInterestValue/a.sumOpenInterest;return Math.sign(p)*clamp(Math.abs(oi)/.005)*(oi>0?1:.5)}],
+    ['Smart বনাম retail',.2,async()=>{const [t,g]=await Promise.all([get('/futures/data/topLongShortPositionRatio'+q),get('/futures/data/globalLongShortAccountRatio'+q)]);return clamp(Math.log(t.at(-1).longShortRatio/g.at(-1).longShortRatio))}],
+    ['Funding',.15,async()=>clamp(-(await get('/fapi/v1/premiumIndex?symbol='+s)).lastFundingRate/.0005)],
+    ['Order book',.15,async()=>{const d=await get(`/fapi/v1/depth?symbol=${s}&limit=500`);flow.book=d;const sum=a=>a.reduce((x,y)=>x+ +y[1],0),b=sum(d.bids),a=sum(d.asks);return clamp(2*(b-a)/(b+a))}]
+  ];
+  flow.book=null;
+  const res=await Promise.all(jobs.map(async([n,w,f])=>{try{return{n,w,v:await f()}}catch(e){return{n,w,v:null}}}));
+  const ok=res.filter(r=>r.v!=null&&!isNaN(r.v)), q2=ok.reduce((a,r)=>a+r.w,0);
+  return{s:q2?ok.reduce((a,r)=>a+r.w*r.v,0)/q2:0,q:q2,parts:res};
+}
+
+function walls(a){
+  const d=flow.book;if(!d)return[];
+  return[['Buy wall',d.bids,'#20c997'],['Sell wall',d.asks,'#ff5d6c']].map(([title,side,color])=>{
+    const m={};side.forEach(([p,q])=>{const b=Math.round(p/(a*.25));m[b]=(m[b]||0)+ +q});
+    const top=Object.entries(m).sort((x,y)=>y[1]-x[1])[0];
+    return{title,color,price:top[0]*a*.25};
+  });
+}
+
+function line(price,title,color,style=0){lines.push(candles.createPriceLine({price,title,color,lineStyle:style,lineWidth:1}))}
+function clearPlot(){lines.forEach(l=>candles.removePriceLine(l));lines=[];zTP.setData([]);zSL.setData([]);candles.setMarkers([])}
+function drawTrade(t){
+  [[zTP,t.tp2],[zSL,t.sl]].forEach(([z,p])=>{z.applyOptions({baseValue:{type:'price',price:t.entry}});z.setData(K.slice(-40).map(c=>({time:c.time,value:p})))});
+  line(t.entry,'Entry','#e3b341');line(t.sl,'SL','#ff5d6c');line(t.tp1,'TP1 1:2','#20c997');line(t.tp2,'TP2 1:3','#20c997');
+}
+
+async function analyze(){
+  if(busy)return;busy=true;const g=gen,s=$('sym').value,tf=$('tf').value;$('go').textContent='বিশ্লেষণ চলছে';
+  try{
+    const [raw,htf,f]=await Promise.all([klines(s,tf,301),klines(s,'15m',101),flow(s)]);
+    let macro={s:0,q:0,txt:'প্রযোজ্য নয়'};
+    if(!s.startsWith('XAU'))try{const v=+(await(await fetch('https://api.alternative.me/fng/')).json()).data[0].value;macro={s:v<25?.5:v>75?-.5:0,q:v<25||v>75?1:0,txt:'Fear & Greed '+v}}catch(e){macro.txt='ডেটা পাওয়া যায়নি'}
+    const nw=await newsScore(s);
+    if(g!==gen)return;
+    const k=raw.slice(0,-1),c=k.map(x=>x.close),last=c.at(-1),A=atr(k);
+    const hi=pivots(k,'high',1),lo=pivots(k,'low',-1);
+    const st=hi.at(-1)>hi.at(-2)&&lo.at(-1)>lo.at(-2)?1:hi.at(-1)<hi.at(-2)&&lo.at(-1)<lo.at(-2)?-1:0;
+    const brk=last>hi.at(-1)?(st<0?'CHoCH উপরে':'BOS উপরে'):last<lo.at(-1)?(st>0?'CHoCH নিচে':'BOS নিচে'):'break নেই';
+    const e20=ema(c,20).at(-1),e50=ema(c,50).at(-1),R=rsi(c).at(-1);
+    const trend=last>e20&&e20>e50?1:last<e20&&e20<e50?-1:0;
+    const res=Math.min(...hi.filter(p=>p>last)),sup=Math.max(...lo.filter(p=>p<last));
+    const sr=last-sup<A?1:res-last<A?-1:0;
+    const er=Math.abs(last-c.at(-21))/c.slice(-20).reduce((a,x,i)=>a+Math.abs(x-c[c.length-21+i]),0);
+    const tech=.4*st+.25*trend+.2*clamp((R-50)/20)+.15*sr;
+    const scores={tech,flow:f.s,macro:macro.s,news:nw.s},W=weights(),qs={tech:1,flow:f.q,macro:macro.q,news:nw.q};
+    let num=0,den=0;for(const n in W){num+=W[n]*qs[n]*scores[n];den+=W[n]*qs[n]}
+    const C=num/den,dir=C>0?1:-1;
+    const hc=htf.slice(0,-1).map(x=>x.close),h=Math.sign(hc.at(-1)-ema(hc,50).at(-1));
+    let sl=(dir>0?lo.at(-1):hi.at(-1))-dir*.3*A;
+    if(!isFinite(sl)||(last-sl)*dir<.8*A)sl=last-dir*.8*A;
+    const risk=Math.abs(last-sl),fee=last*.001/risk,wall=dir>0?res:sup;
+    const why=[];
+    if(Math.abs(C)<.35)why.push('মোট স্কোর 0.35-এর কম');
+    if(tech*dir<.2||f.s*dir<.2)why.push('Technical ও Flow একমত নয়');
+    if(macro.s*dir<-.4)why.push('Macro উল্টো দিকে');
+    if(f.q<.5)why.push('Flow ডেটা অপর্যাপ্ত');
+    if(h===-dir)why.push('15m trend উল্টো');
+    if(er<.2)why.push('বাজার ranging');
+    if(isFinite(wall)&&Math.abs(wall-last)<2*risk)why.push('2R-এর আগে S/R বাধা');
+    if(risk>3*A)why.push('SL অনেক দূরে');
+    if(fee>.25)why.push('SL এত ছোট যে fee '+fmt(fee)+'R খেয়ে নেবে');
+    if($('news').checked)why.push('বড় খবরের সময়');
+    if(eventSoon())why.push('৩০ মিনিটের মধ্যে ক্যালেন্ডার ইভেন্ট');
+    if(nw.s*dir<-.4)why.push('খবর উল্টো দিকে');
+
+    clearPlot();
+    if(isFinite(res))line(res,'Resistance','#8796a5',2);
+    if(isFinite(sup))line(sup,'Support','#8796a5',2);
+    walls(A).forEach(w=>line(w.price,w.title,w.color,1));
+    const ex=await levels(s,hi.at(-1),lo.at(-1),A);if(g!==gen)return;
+    let head=`<h3>WAIT, ট্রেড নেই</h3><p>${why.join('<br>')}</p>`;
+    if(!why.length){
+      let t=trades.find(x=>x.sym===s&&x.R==null);
+      if(!t){
+        const now=Date.now();
+        t={sym:s,tf,dir,entry:last,sl,tp1:last+dir*2*risk,tp2:last+dir*3*risk,time:now,from:now-now%60000+60000,fee,s:scores,hit:false,R:null};
+        trades.push(t);put('trades',trades);
+        tg(`${s} ${tf} ${dir>0?'LONG':'SHORT'}\nEntry ${fmt(t.entry)}\nSL ${fmt(sl)}\nTP1 ${fmt(t.tp1)}\nTP2 ${fmt(t.tp2)}`);
+      }
+      drawTrade(t);
+      head=`<h3 class="${t.dir>0?'up':'dn'}">${t.dir>0?'LONG':'SHORT'} ${s}</h3><table><tr><td>Entry zone</td><td>${fmt(t.entry-.1*A)} থেকে ${fmt(t.entry+.1*A)}</td></tr><tr><td>Stop-loss</td><td class="dn">${fmt(t.sl)}</td></tr><tr><td>TP1 (অর্ধেক বন্ধ)</td><td class="up">${fmt(t.tp1)}</td></tr><tr><td>TP2</td><td class="up">${fmt(t.tp2)}</td></tr><tr><td>Risk : Reward</td><td>1:2 / 1:3</td></tr></table>`;
+    }
+    const row=(n,v)=>`<tr><td>${n}</td><td class="${v>0?'up':v<0?'dn':'dim'}">${v==null?'ডেটা নেই':(+v).toFixed(2)}</td></tr>`;
+    $('sig').innerHTML=head+`<h3>কারণ (স্কোর ${C.toFixed(2)})</h3><table>${row('Technical',tech)}${row('Flow',f.q?f.s:null)}${row('Macro: '+macro.txt,macro.q?macro.s:null)}${row('News (শিরোনামের শব্দ)',nw.q?nw.s:null)}${f.parts.map(p=>row('– '+p.n,p.v)).join('')}</table><p>Structure: ${st>0?'HH/HL':st<0?'LH/LL':'মিশ্র'}, ${brk}<br>RSI ${R.toFixed(0)}, ATR ${fmt(A)}, ${er<.2?'Ranging':'Trending'}<br>15m trend: ${h>0?'উপরে':'নিচে'}</p>${ex}`;
+  }catch(e){$('sig').textContent='ডেটা আনা যায়নি ('+e.message+')। নেটওয়ার্ক দেখে আবার চেষ্টা করুন।'}
+  finally{busy=false;$('go').textContent='Analyze Chart'}
+}
+
+async function check(){
+  if(checking)return;checking=true;
+  for(const t of trades.filter(x=>x.R==null))try{
+    const data=(await get(`/fapi/v1/klines?symbol=${t.sym}&interval=1m&startTime=${t.from}&limit=1500`)).map(bar);
+    const risk=Math.abs(t.entry-t.sl);let msg='';
+    for(const c of data){
+      if(c.t+60000>Date.now())break;
+      const worst=t.dir>0?c.low:c.high,best=t.dir>0?c.high:c.low;
+      let out=null;
+      if((worst-(t.hit?t.entry:t.sl))*t.dir<=0){out=t.hit?1:-1;msg=t.hit?'TP1 পরে breakeven':'SL hit'}
+      else if((best-t.tp2)*t.dir>=0){out=2.5;msg='TP2 hit'}
+      else{
+        if(!t.hit&&(best-t.tp1)*t.dir>=0){t.hit=true;tg(t.sym+' TP1 hit, SL এখন entry-তে')}
+        if(c.t-t.time>4*3600000){const x=(c.close-t.entry)*t.dir/risk;out=t.hit?1+x/2:x;msg='সময় শেষ'}
+      }
+      t.from=c.t+60000;
+      if(out!=null){t.R=out-t.fee;tg(`${t.sym}: ${msg} (${fmt(t.R)}R)`);break}
+    }
+  }catch(e){}
+  put('trades',trades);checking=false;stats();
+}
+
+function stats(){
+  const d=trades.filter(t=>t.R!=null),win=d.filter(t=>t.R>0).length,sum=d.reduce((a,t)=>a+t.R,0),w=weights();
+  const sl=d.filter(t=>t.R<-1);
+  const bad=n=>sl.filter(t=>(t.s[n]||0)*t.dir<=0).length;
+  $('perf').innerHTML=`<table><tr><td>মোট সিগনাল</td><td>${trades.length}</td></tr><tr><td>বন্ধ হয়েছে</td><td>${d.length}</td></tr><tr><td>Win rate</td><td>${d.length?(100*win/d.length).toFixed(1)+'%':'-'}</td></tr><tr><td>গড় ফলাফল</td><td>${d.length?fmt(sum/d.length)+'R':'-'}</td></tr>${Object.entries(w).map(([n,v])=>`<tr><td>${n} weight</td><td>${fmt(v)}</td></tr>`).join('')}<tr><td>SL-এ flow / macro সমর্থন ছিল না</td><td>${bad('flow')} / ${bad('macro')}</td></tr></table><p class="dim">৩০টি ট্রেড বন্ধ হলে weight বদলানো শুরু হবে।</p>`+trades.slice(-15).reverse().map(t=>`<div>${new Date(t.time).toLocaleString()} ${t.sym} ${t.dir>0?'L':'S'}: ${t.R==null?'চলছে':fmt(t.R)+'R'}</div>`).join('');
+}
+
+async function backtest(){
+  $('btOut').textContent='চলছে';
+  try{
+    const k=(await klines($('sym').value,$('tf').value,1500)).slice(0,-1),c=k.map(x=>x.close),num_=id=>+$(id).value||+$(id).defaultValue,slow=Math.max(5,Math.round(num_('ps'))),rl=num_('pr'),sm=num_('pm'),rr=num_('pq'),a=ema(c,num_('pf')),b=ema(c,slow),r=rsi(c),type=$('strat').value;
+    const band=i=>{const s=c.slice(i-slow+1,i+1),m=s.reduce((x,y)=>x+y)/slow,d=Math.sqrt(s.reduce((x,y)=>x+(y-m)**2,0)/slow);return[m+2*d,m-2*d]};
+    const marks=[],eq=[0];let p=null,n=0,wins=0,gain=0,loss=0;
+    for(let i=Math.max(50,slow+1);i<k.length;i++){
+      const x=k[i];
+      if(p){
+        const hitSL=p.d>0?x.low<=p.sl:x.high>=p.sl,hitTP=p.d>0?x.high>=p.tp:x.low<=p.tp;
+        if(hitSL||hitTP){const R=(hitSL?-1:rr)-p.fee;n++;if(R>0){wins++;gain+=R}else loss-=R;eq.push(eq.at(-1)+R);marks.push({time:x.time,position:'inBar',shape:'circle',color:hitSL?'#ff5d6c':'#20c997',text:hitSL?'SL':'TP'});p=null}
+        continue;
+      }
+      let d=0;
+      if(type==='ema')d=a[i]>b[i]&&a[i-1]<=b[i-1]?1:a[i]<b[i]&&a[i-1]>=b[i-1]?-1:0;
+      else if(type==='rsi')d=r[i]>rl&&r[i-1]<=rl?1:r[i]<100-rl&&r[i-1]>=100-rl?-1:0;
+      else{const[u,l]=band(i),[u0,l0]=band(i-1);d=c[i]>u&&c[i-1]<=u0?1:c[i]<l&&c[i-1]>=l0?-1:0}
+      if(d){const risk=sm*atr(k.slice(i-14,i+1));p={d,sl:c[i]-d*risk,tp:c[i]+d*rr*risk,fee:c[i]*.001/risk};marks.push({time:x.time,position:d>0?'belowBar':'aboveBar',shape:d>0?'arrowUp':'arrowDown',color:'#e3b341',text:d>0?'Buy':'Sell'})}
+    }
+    clearPlot();candles.setData(k);K=k;candles.setMarkers(marks);
+    $('btOut').innerHTML=`মোট ট্রেড ${n}, Win rate ${n?(100*wins/n).toFixed(1):0}%, Profit factor ${loss?fmt(gain/loss):'-'}, মোট ${fmt(eq.at(-1))}R`;
+    const g=$('eq').getContext('2d'),min=Math.min(...eq),span=Math.max(...eq)-min||1;
+    g.clearRect(0,0,600,120);g.strokeStyle='#e3b341';g.lineWidth=2;g.beginPath();
+    eq.forEach((v,i)=>g[i?'lineTo':'moveTo'](i*600/Math.max(1,eq.length-1),115-(v-min)/span*110));g.stroke();
+  }catch(e){$('btOut').textContent='Backtest হয়নি: '+e.message}
+}
+
+async function tg(text){
+  if(!cfg.token||!cfg.chat)return false;
+  try{return(await fetch(`https://api.telegram.org/bot${cfg.token}/sendMessage?chat_id=${encodeURIComponent(cfg.chat)}&text=${encodeURIComponent(text)}`)).ok}catch(e){return false}
+}
+function showAlerts(){$('alerts').textContent=alerts.map(a=>a.sym+' '+a.p).join(', ')}
+
+async function tick(){
+  const g=gen,s=$('sym').value,tf=$('tf').value;
+  try{
+    const k=await klines(s,tf,2);if(g!==gen||!K.length)return;
+    k.forEach(x=>{if(x.time>=K.at(-1).time){candles.update(x);if(x.time===K.at(-1).time)K[K.length-1]=x;else K.push(x)}});
+    const p=k.at(-1).close;$('price').textContent=fmt(p);$('status').textContent='live';
+    alerts=alerts.filter(a=>{if(a.sym!==s||(a.above?p<a.p:p>a.p))return true;const m=`${s} price alert: ${a.p}`;tg(m);$('status').textContent=m;navigator.vibrate?.(300);return false});
+    put('alerts',alerts);showAlerts();
+    if($('auto').checked&&k[0].t!==lastBar){lastBar=k[0].t;analyze()}
+  }catch(e){$('status').textContent='সংযোগ নেই'}
+}
+
+async function open_(){
+  const g=++gen,s=$('sym').value;K=[];lastBar=0;clearPlot();candles.setData([]);$('price').textContent='';
+  $('sig').innerHTML='<p class="dim">Analyze Chart চাপুন।</p>';
+  try{
+    const k=await klines(s,$('tf').value,500);if(g!==gen)return;K=k;candles.setData(k);chart.timeScale().scrollToRealTime();
+    const t=trades.find(x=>x.sym===s&&x.R==null);if(t)drawTrade(t);
+  }catch(e){$('status').textContent='চার্ট আসেনি: '+e.message}
+}
+
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button,section').forEach(x=>x.classList.remove('on'));b.classList.add('on');$(b.dataset.t).classList.add('on')});
+$('sym').onchange=$('tf').onchange=open_;
+$('go').onclick=()=>{if(!K.length)open_();document.querySelector('[data-t=sig]').click();analyze()};
+$('run').onclick=backtest;
+$('token').value=cfg.token||'';$('chat').value=cfg.chat||'';$('cu').value=cfg.up||'#20c997';$('cd').value=cfg.dn||'#ff5d6c';
+$('save').onclick=async()=>{cfg.token=$('token').value.trim();cfg.chat=$('chat').value.trim();put('cfg',cfg);$('save').textContent=await tg('টেস্ট সফল')?'পাঠানো হয়েছে':'পাঠানো যায়নি, Token/ID দেখুন'};
+$('cu').onchange=$('cd').onchange=()=>{cfg.up=$('cu').value;cfg.dn=$('cd').value;put('cfg',cfg);colors()};
+$('addAlert').onclick=()=>{const p=+$('alertP').value,now=K.at(-1)?.close;if(!p||!now)return;alerts.push({sym:$('sym').value,p,above:p>now});put('alerts',alerts);showAlerts()};
+$('exp').onclick=()=>{$('backup').value=JSON.stringify(trades)};
+$('imp').onclick=()=>{try{const d=JSON.parse($('backup').value);if(!Array.isArray(d)||!d.every(t=>t.sym&&t.s&&typeof t.entry==='number'))throw 0;trades=d;put('trades',trades);stats()}catch(e){$('backup').value='ভুল JSON, import হয়নি'}};
+let armed=false;
+$('reset').onclick=()=>{if(!armed){armed=true;$('reset').textContent='আবার চাপলে সব মুছবে';return}trades=[];put('trades',trades);armed=false;$('reset').textContent='Reset';stats()};
+
+colors();showAlerts();stats();open_();check();
+setInterval(tick,5000);setInterval(check,30000);
+</script>
+<script>
+const esc=x=>String(x).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+let events=load('events',[]);const cache={};
+async function news(q){
+  if(cache[q]&&Date.now()-cache[q].t<600000)return cache[q].d;
+  const r=await fetch('https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&maxrecords=20&timespan=24h&sort=datedesc&query='+encodeURIComponent(q+' sourcelang:english'),{signal:AbortSignal.timeout(10000)});
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const d=(await r.json()).articles||[];cache[q]={t:Date.now(),d};return d;
+}
+async function newsScore(s){
+  try{
+    const gold=s.startsWith('XAU'),d=await news(gold?'"gold price"':'(bitcoin OR ethereum)');
+    let up=0,dn=0;d.forEach(a=>{if(/surge|rall|soar|jump|gain|record high|approv|inflow/i.test(a.title))up++;if(/crash|plunge|drop|fall|slump|hack|ban|lawsuit|outflow/i.test(a.title))dn++});
+    return up+dn<3?{s:0,q:0}:{s:(up-dn)/(up+dn),q:.5};
+  }catch(e){return{s:0,q:0}}
+}
+const list=d=>d.slice(0,12).map(a=>/^https?:/.test(a.url)?`<p><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a><br><span class="dim">${esc(a.domain)}</span></p>`:'').join('')||'<p class="dim">খবর পাওয়া যায়নি</p>';
+async function levels(s,hi,lo,A){
+  let out='<h3>আনুমানিক liquidation level</h3><table>';
+  for(const x of[25,50,100]){const short=hi*(1+1/x),long=lo*(1-1/x);out+=`<tr><td>${x}x</td><td>Long ${fmt(long)}, Short ${fmt(short)}</td></tr>`;if(x===100){line(short,'Short liq ~','#b06cff',3);line(long,'Long liq ~','#b06cff',3)}}
+  try{
+    const d=await get(`/futures/data/openInterestHist?symbol=${s}&period=5m&limit=288`),m={};
+    for(let i=1;i<d.length;i++){const add=d[i].sumOpenInterest-d[i-1].sumOpenInterest,p=d[i].sumOpenInterestValue/d[i].sumOpenInterest;if(add>0){const b=Math.round(p/A);m[b]=(m[b]||0)+add}}
+    Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,2).forEach(([b])=>line(b*A,'OI zone ~','#4aa8ff',3));
+  }catch(e){}
+  return out+'</table><p class="dim">Swing ও leverage থেকে হিসাব করা অনুমান, আসল ডেটা নয়।</p>';
+}
+function eventSoon(){return events.some(e=>e.t-Date.now()<1800000&&Date.now()-e.t<900000)}
+function showEvents(){events=events.filter(e=>e.t>Date.now()-900000).sort((a,b)=>a.t-b.t);put('events',events);$('evOut').innerHTML=events.map(e=>`<p>${esc(e.n)}, ${new Date(e.t).toLocaleString()}</p>`).join('')||'<p class="dim">CPI, FOMC, NFP-এর সময় নিজে যোগ করুন। তখন ট্রেড বন্ধ থাকবে।</p>'}
+$('addEv').onclick=()=>{const t=new Date($('evTime').value).getTime();if(!t)return;events.push({n:$('evName').value||'ইভেন্ট',t});showEvents()};
+$('getNews').onclick=async()=>{$('newsOut').textContent='আনছে';try{$('newsOut').innerHTML=list(await news($('cat').value))}catch(e){$('newsOut').textContent='খবর আসেনি, কয়েক সেকেন্ড পরে চেষ্টা করুন।'}};
+$('brief').onclick=async()=>{
+  const o=$('briefOut');o.textContent='আনছে';let h='<table>';
+  for(const s of['BTCUSDT','ETHUSDT','XAUUSDT','XAUTUSDT'])try{const d=await get('/fapi/v1/ticker/24hr?symbol='+s);h+=`<tr><td>${s} ${fmt(+d.lastPrice)}</td><td class="${d.priceChangePercent>0?'up':'dn'}">${(+d.priceChangePercent).toFixed(2)}%</td></tr>`}catch(e){}
+  try{const g=(await(await fetch('https://api.coingecko.com/api/v3/global')).json()).data.market_cap_percentage;h+=`<tr><td>BTC / USDT dominance</td><td>${g.btc.toFixed(1)}% / ${g.usdt.toFixed(1)}%</td></tr>`}catch(e){}
+  try{const f=(await(await fetch('https://api.alternative.me/fng/')).json()).data[0];h+=`<tr><td>Fear & Greed</td><td>${+f.value} ${esc(f.value_classification)}</td></tr>`}catch(e){}
+  h+='</table>';
+  try{const m=(await get('/fapi/v1/ticker/24hr')).filter(x=>x.symbol.endsWith('USDT')&&x.quoteVolume>1e8).sort((a,b)=>Math.abs(b.priceChangePercent)-Math.abs(a.priceChangePercent)).slice(0,5);h+='<h3>Momentum movers</h3><p>'+m.map(x=>esc(x.symbol)+' '+(+x.priceChangePercent).toFixed(1)+'%').join('<br>')+'</p>'}catch(e){}
+  try{h+='<h3>শীর্ষ খবর</h3>'+list((await news('(bitcoin OR ethereum)')).slice(0,4))}catch(e){}
+  o.innerHTML=h;
+};
+const SC=[['Fed 50bps rate cut','উপরের দিকে ঝোঁক; হঠাৎ জরুরি cut হলে আগে পতন হতে পারে','উপরের দিকে ঝোঁক'],['Fed অপ্রত্যাশিত hike','নিচের দিকে ঝোঁক','নিচের দিকে ঝোঁক'],['যুদ্ধ পরিস্থিতি বাড়ল','প্রথম ধাক্কায় নিচে','সাধারণত উপরে, তবে উল্টোও হয়'],['প্রত্যাশার চেয়ে বেশি CPI','নিচের দিকে ঝোঁক','অনিশ্চিত: dollar ও yield দেখুন']];
+$('scen').innerHTML=SC.map((x,i)=>`<option value="${i}">${x[0]}</option>`).join('');
+$('scen').onchange=()=>{const x=SC[$('scen').value];$('scOut').innerHTML=`<p>BTC/ETH: ${x[1]}<br>Gold: ${x[2]}</p><p class="dim">এটা সাধারণ নিয়মভিত্তিক ধারণা, পরিসংখ্যানগত probability নয়।</p>`};
+$('scen').onchange();showEvents();
+$('ask').onclick=()=>$('go').click();
+const ids=['strat','pf','ps','pr','pm','pq'],sv=load('strat',{});
+ids.forEach(i=>{if(sv[i])$(i).value=sv[i];$(i).onchange=()=>put('strat',Object.fromEntries(ids.map(j=>[j,$(j).value])))});
+</script>
+</body>
+</html>
